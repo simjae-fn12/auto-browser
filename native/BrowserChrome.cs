@@ -234,7 +234,7 @@ public sealed partial class BrowserForm
                 title = DocumentTitle(tab),
                 url = TabUrl(tab),
                 favicon = TabFavicon(tab),
-                loading = tab.Loading, busy = tab.PendingCommands > 0, profile = tab.Profile,
+                loading = tab.Loading, busy = tab.PendingCommands > 0, profile = tab.Profile, sleeping = tab.Asleep,
                 sessionProfile = tab.Agent ? sessions.GetValueOrDefault(tab.Space)?.Profile : null
             }).ToArray()
         };
