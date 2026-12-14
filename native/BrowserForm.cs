@@ -19,7 +19,12 @@ public sealed partial class BrowserForm : Form
         public string Space { get; } = space;
         public bool Agent => Space != "user";
         public TabPage Page { get; } = page;
-        public WebView2 View { get; } = view;
+        // Replaced when the browser process dies: a closed WebView2 control cannot be started again.
+        public WebView2 View { get; set; } = view;
+        // What the page last reported, kept here because a dead WebView2 can no longer be asked.
+        public string LastUrl { get; set; } = "";
+        public string LastTitle { get; set; } = "";
+        public string LastFavicon { get; set; } = "";
         public string Owner { get; } = owner;
         public DateTime LastUsed { get; set; } = DateTime.UtcNow;
         public int PendingCommands { get; set; }
@@ -134,6 +139,7 @@ public sealed partial class BrowserForm : Form
             FlushAssistantHistory();
             historySaveTimer.Dispose();
             listener?.Close();
+            shuttingDown = true;
             if (connectionFile != null) File.Delete(connectionFile);
         };
     }
@@ -149,8 +155,7 @@ public sealed partial class BrowserForm : Form
             ListenForLinks();
             try { foreach (var dir in new[] { RecordingVideosDir, AiWorkDir, ScreenshotsDir }) Directory.CreateDirectory(dir); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(dataDir, "profile"),
-                new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = true });
+            environment = await CreateEnvironmentAsync();
             await InitializeChromeAsync();
             ApplyProfilePrefs();
             foreach (var (id, label, kind, profile) in ReadSavedSessions()) RestoreSession(id, label, kind, profile);
@@ -263,8 +268,7 @@ public sealed partial class BrowserForm : Form
             throw new InvalidOperationException("Agent tab limit reached (20 per space, 60 total). Close unused tabs first.");
         var id = nextId++;
         var page = new TabPage(space == "user" ? "새 탭" : $"◆ {SessionLabel(space)} {id}") { Padding = Padding.Empty, BackColor = Color.White };
-        var view = new PageView { Dock = DockStyle.Fill };
-        view.KeyDown += OnShortcut;
+        var view = NewPageView();
         page.Controls.Add(view);
         var tab = new BrowserTab(id, space, page, view, owner, profile) { Order = nextOrder++ };
         browserTabs.Add(id, tab);
@@ -299,12 +303,15 @@ public sealed partial class BrowserForm : Form
     private async Task AttachViewAsync(BrowserTab tab)
     {
         var view = tab.View;
+        // Passing no environment would make WebView2 start a default one in the wrong data folder.
+        if (environment == null) throw new InvalidOperationException("Browser is not ready");
         if (ControllerOptions(tab.Profile) is { } options) await view.EnsureCoreWebView2Async(environment, options);
         else await view.EnsureCoreWebView2Async(environment);
         tab.Asleep = false;
-        view.CoreWebView2.DocumentTitleChanged += (_, _) => UpdateTitle(tab);
+        view.CoreWebView2.DocumentTitleChanged += (_, _) => { tab.LastTitle = view.CoreWebView2.DocumentTitle; UpdateTitle(tab); };
         view.CoreWebView2.SourceChanged += (_, _) =>
         {
+            tab.LastUrl = view.CoreWebView2.Source;
             // The page has its own address now, so the saved one stops standing in for it.
             if (tab.Restore != null && view.CoreWebView2.Source != "about:blank") tab.Restore = null;
             if (Active() == tab) RefreshAddress();
@@ -321,7 +328,7 @@ public sealed partial class BrowserForm : Form
             if (Active() == tab) RefreshAddress(); else RefreshSidebar();
             ScheduleThumbnail(tab);
         };
-        view.CoreWebView2.FaviconChanged += (_, _) => RefreshSidebar();
+        view.CoreWebView2.FaviconChanged += (_, _) => { tab.LastFavicon = view.CoreWebView2.FaviconUri; RefreshSidebar(); };
         view.CoreWebView2.HistoryChanged += (_, _) => { if (Active() == tab) RefreshNavigation(); };
         view.CoreWebView2.FrameCreated += (_, e) =>
         {

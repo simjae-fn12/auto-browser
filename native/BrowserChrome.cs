@@ -10,7 +10,7 @@ namespace OinziBrowser;
 // Page WebViews live in `viewport`, a native panel positioned over the hole the chrome page reports.
 public sealed partial class BrowserForm
 {
-    private readonly WebView2 chromeView = new() { Dock = DockStyle.Fill };
+    private WebView2 chromeView = new() { Dock = DockStyle.Fill };
     private readonly Panel viewport = new() { BackColor = Color.White };
     private readonly Stack<(string Url, string Profile)> closedTabs = new();
     private bool chromeReady;
@@ -51,6 +51,7 @@ public sealed partial class BrowserForm
     {
         await chromeView.EnsureCoreWebView2Async(environment);
         var core = chromeView.CoreWebView2;
+        if (environment != null) WatchChromeProcess(core, environment);
         var settings = core.Settings;
         settings.AreDefaultContextMenusEnabled = false;
         settings.AreDevToolsEnabled = Environment.GetEnvironmentVariable("OINZI_CHROME_DEVTOOLS") == "1";
@@ -98,6 +99,7 @@ public sealed partial class BrowserForm
                 PostChrome(ProfilesMessage());
                 toolbarExtensionsKey = "";
                 _ = PostToolbarExtensionsAsync();
+                if (recoveryNotice is { } notice) { recoveryNotice = null; PostChrome(new { type = "toast", text = notice }); }
                 break;
             case "ai.send": SubmitAssistant(Read(message, "engine"), Read(message, "text"), Read(message, "context") == "True", Read(message, "picked")); break;
             case "ai.commands": _ = PostSlashCatalogAsync(Read(message, "engine"), Read(message, "request")); break;

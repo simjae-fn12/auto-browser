@@ -216,7 +216,30 @@ g.exe, codex-resources\…; npm 패키지와 같은 구성)를 `%LOCALAPPDATA%\P
 - 모든 탭을 도는 코드는 `CoreWebView2 == null`인 탭이 오래 있을 수 있다고 가정한다. 프로필 단위 작업(인터넷 사용 기록 삭제)은 탭이 전부 잠든 프로필에서 `WakeAsync(tab, load: false)`로 WebView2만 먼저 붙인다.
 - 테스트: 임시 데이터 폴더에 tabs.json을 써 두고 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<포트>`로 띄우면 `/json/list`의 page 대상 수로 "실제로 로드된 탭"을 셀 수 있다.
 
+# 엔진 복구: WebView2 브라우저 프로세스가 죽으면 자동으로 다시 시작 (BrowserRecovery.cs)
+
+## WHY
+- chrome UI와 모든 탭은 한 `CoreWebView2Environment`의 msedgewebview2 브라우저 프로세스 하나를 같이 쓴다. 이 프로세스가 죽으면 창과 제목만 남고 사이드바·페이지가 전부 빈다. 에이전트 서버(HttpListener)는 살아 있어서 겉으로는 켜진 것처럼 보인다. 예전에는 처리 코드가 없어서 껐다 켜야 했다.
+- 죽은 WebView2 컨트롤은 다시 초기화할 수 없다. 그래서 컨트롤 자체를 새로 만든다(`chromeView`와 `BrowserTab.View`가 교체 가능한 이유).
+
+## 흐름
+- `environment.BrowserProcessExited` 또는 chrome의 `ProcessFailed(BrowserProcessExited)` 중 먼저 온 쪽이 `RecoverEngineAsync`를 시작한다. 둘 다 오므로 `recovering` 플래그와 "죽은 환경 == 현재 환경" 비교로 한 번만 돈다.
+- 순서: `environment = null` → 탭마다 새 `PageView`로 바꾸고 마지막 주소로 잠재움(`SleepAfterEngineExit`, 기존 잠든 탭 방식 재사용) → 새 환경 + 새 chromeView → chrome 페이지가 `ready`를 보내면 사이드바·대화가 다시 채워지고 토스트가 뜬다 → 보던 탭만 바로 다시 로드, 나머지는 선택하거나 에이전트가 쓸 때 깨어난다.
+- chrome 페이지 렌더러만 죽은 경우(`RenderProcessExited`)는 chrome만 Reload한다. 탭 렌더러 충돌은 Edge 기본 오류 페이지에 맡긴다.
+- 기록은 `%APPDATA%\Oinzi\logs\engine.log`. 2분 안에 4번째로 죽으면 자동 복구를 멈추고 다시 시작하라는 안내를 띄운다.
+
+## 함정
+- 죽은 WebView2에는 주소·제목을 물어볼 수 없다. 그래서 `tab.LastUrl/LastTitle/LastFavicon`을 이벤트 때마다 적어 둔다.
+- `EnsureCoreWebView2Async(null)`은 exe 옆에 기본 환경을 새로 만든다. 복구 중(`environment == null`)에는 `AttachViewAsync`가 "Browser is not ready"로 거절한다.
+- 프로세스가 죽은 직후에는 프로필 폴더가 아직 잡혀 있어 컨트롤러 생성이 잠깐 실패할 수 있다(0x800700AA). 0.3초 뒤 시작해서 0.8초 간격으로 다시 시도한다.
+- 페이지에 입력하던 내용, 로그인 흐름 중간 상태는 복구되지 않는다(페이지를 새로 로드하므로). 에이전트 탭은 id가 유지되고 다음 명령에서 깨어난다.
+- 테스트: 임시 데이터 폴더로 Debug 빌드를 띄우고, 명령줄에 그 폴더가 들어 있고 `--type=`이 없는 msedgewebview2를 `Stop-Process -Force` 한다. 에이전트 스크립트가 끝나면 그 실행이 연 탭은 닫히므로(cleanup-run), 탭 복구는 스크립트가 살아 있는 동안 죽여야 확인된다.
+- 진단: 덤프는 `profile\EBWebView\Crashpad
+eports\*.dmp`, 요약은 같은 폴더 `watson_metadata`(ProcessType, SubCode). Windows 이벤트 로그에는 안 남는다. 2026-11-24 건은 ProcessType=browser, 0xc0000005(msedge.dll 151.0.4129.107), 사람이 AWS 결제 정보 입력 화면을 보던 중이었고 런타임 안쪽 원인은 미확정.
+- 실행 중인 exe를 `.old`로 바꿔 놓으면 그 인스턴스가 나중에 어셈블리를 못 찾아 죽을 수 있다(2026-11-24 02:08, `System.Runtime.Loader` FileNotFoundException). 교체 후에는 바로 다시 시작한다.
+
 # 빌드·실행 경로: native\publish 하나로 통일
 - 실행 파일은 `native\publish\oinzi.exe` 하나만 쓴다(바탕화면 바로가기, 전역 CLAUDE.md·oinzi-browser 스킬의 자동 실행). 예전에는 `publish-<기능이름>` 폴더가 9개(각 114MB) 쌓이고 바로가기·자동 실행이 서로 다른 버전을 가리켰다.
 - Oinzi가 실행 중이면 exe를 덮어쓸 수 없다. 다른 폴더에 publish한 뒤 `publish\oinzi.exe`를 `oinzi.exe.old`로 이름만 바꾸고 새 파일을 복사한다(실행 중인 exe도 이름 변경은 된다). 새 버전은 Oinzi를 완전히 닫았다 켜야 적용된다 — 실행 중이면 바로가기는 기존 창으로 링크만 넘기고 끝난다.
 - publish 옵션: `-c Release -r win-x64 --self-contained true -p:PublishSingleFile=true`. ReadyToRun은 실측 0.03초 이득에 14MB 증가라 쓰지 않는다. `SatelliteResourceLanguages=ko;en`으로 8MB 줄였다.
+
