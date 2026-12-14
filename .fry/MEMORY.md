@@ -234,8 +234,7 @@ g.exe, codex-resources\…; npm 패키지와 같은 구성)를 `%LOCALAPPDATA%\P
 - 프로세스가 죽은 직후에는 프로필 폴더가 아직 잡혀 있어 컨트롤러 생성이 잠깐 실패할 수 있다(0x800700AA). 0.3초 뒤 시작해서 0.8초 간격으로 다시 시도한다.
 - 페이지에 입력하던 내용, 로그인 흐름 중간 상태는 복구되지 않는다(페이지를 새로 로드하므로). 에이전트 탭은 id가 유지되고 다음 명령에서 깨어난다.
 - 테스트: 임시 데이터 폴더로 Debug 빌드를 띄우고, 명령줄에 그 폴더가 들어 있고 `--type=`이 없는 msedgewebview2를 `Stop-Process -Force` 한다. 에이전트 스크립트가 끝나면 그 실행이 연 탭은 닫히므로(cleanup-run), 탭 복구는 스크립트가 살아 있는 동안 죽여야 확인된다.
-- 진단: 덤프는 `profile\EBWebView\Crashpad
-eports\*.dmp`, 요약은 같은 폴더 `watson_metadata`(ProcessType, SubCode). Windows 이벤트 로그에는 안 남는다. 2026-11-24 건은 ProcessType=browser, 0xc0000005(msedge.dll 151.0.4129.107), 사람이 AWS 결제 정보 입력 화면을 보던 중이었고 런타임 안쪽 원인은 미확정.
+- 진단: 덤프는 `profile\EBWebView\Crashpad\reports\*.dmp`, 요약은 같은 폴더 `watson_metadata`(ProcessType, SubCode). Windows 이벤트 로그에는 안 남는다. 2026-11-24 건은 ProcessType=browser, 0xc0000005(msedge.dll 151.0.4129.107), 사람이 AWS 결제 정보 입력 화면을 보던 중이었고 런타임 안쪽 원인은 미확정.
 - 실행 중인 exe를 `.old`로 바꿔 놓으면 그 인스턴스가 나중에 어셈블리를 못 찾아 죽을 수 있다(2026-11-24 02:08, `System.Runtime.Loader` FileNotFoundException). 교체 후에는 바로 다시 시작한다.
 
 # 빌드·실행 경로: native\publish 하나로 통일
@@ -243,3 +242,14 @@ eports\*.dmp`, 요약은 같은 폴더 `watson_metadata`(ProcessType, SubCode). 
 - Oinzi가 실행 중이면 exe를 덮어쓸 수 없다. 다른 폴더에 publish한 뒤 `publish\oinzi.exe`를 `oinzi.exe.old`로 이름만 바꾸고 새 파일을 복사한다(실행 중인 exe도 이름 변경은 된다). 새 버전은 Oinzi를 완전히 닫았다 켜야 적용된다 — 실행 중이면 바로가기는 기존 창으로 링크만 넘기고 끝난다.
 - publish 옵션: `-c Release -r win-x64 --self-contained true -p:PublishSingleFile=true`. ReadyToRun은 실측 0.03초 이득에 14MB 증가라 쓰지 않는다. `SatelliteResourceLanguages=ko;en`으로 8MB 줄였다.
 
+# 백그라운드 실행 `--background` (BrowserBackground.cs): 워커·배치용, 창 없이 트레이만
+
+## WHY
+- 예약 작업(threads-scheduler, job-watch, project-scout)과 marketing-studio가 Oinzi가 꺼져 있으면 `oinzi.exe`를 켰고, 그때마다 창이 떠서 사용자가 불편해했다. 에이전트 탭은 원래 화면에 안 보이므로 창이 없어도 된다.
+- 데이터 폴더가 같아야 프로필 로그인(PLUCK 등)을 쓸 수 있으므로, 숨은 인스턴스를 따로 만들지 않고 같은 Oinzi를 창 없이 띄운다.
+
+## 동작·함정
+- `SetVisibleCore`에서 처음 보이기 요청을 막고 직접 `InitializeAsync`를 시작한다(`Shown`이 발생하지 않음). 핸들은 생성자에서 이미 만들어지므로 `IsHandleCreated`로 판단하면 안 된다(초기화가 영영 안 됨) → `backgroundStarted` 플래그.
+- 숨은 창에서는 TabControl 핸들이 안 생겨 탭 페이지가 기본 200x100으로 남는다 → 에이전트 스크린샷이 200px로 찍힘. `viewport.Handle`/`tabs.Handle`을 강제로 만든다.
+- 이미 실행 중일 때 `--background`로 또 켜면 그냥 종료한다(HandOff를 하면 기존 창이 Activate됨). 일반 실행(바로가기)·트레이 클릭·작업 완료 알림 클릭은 `RevealWindow()`로 창을 연다.
+- 워커에서 켤 때는 항상 `Start-Process ...\oinzi.exe -ArgumentList '--background'`.

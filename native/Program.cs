@@ -13,10 +13,13 @@ static class Program
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        var links = BrowserForm.LinksFromArgs(args);
+        // --background: start without a window (tray only). Used by workers; never wakes a running Oinzi's window.
+        var background = args.Contains("--background");
+        var links = BrowserForm.LinksFromArgs(args.Where(arg => arg != "--background"));
         using var instance = new Mutex(true, @"Local\" + BrowserForm.InstanceName, out var first);
         if (!first)
         {
+            if (background) return;
             if (BrowserForm.HandOff(links)) return;
             // The running Oinzi may be closing; take over once it is gone.
             try { if (!instance.WaitOne(TimeSpan.FromSeconds(15))) return; }
@@ -25,6 +28,7 @@ static class Program
         SetCurrentProcessExplicitAppUserModelID("oinzi.browser");
         ApplicationConfiguration.Initialize();
         BrowserForm.LaunchLinks.AddRange(links);
+        BrowserForm.StartInBackground = background;
         Application.Run(new BrowserForm());
     }
 

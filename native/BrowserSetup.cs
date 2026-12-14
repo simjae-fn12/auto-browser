@@ -324,8 +324,7 @@ public sealed partial class BrowserForm
     {
         var links = LinksFromArgs(received);
         if (!linksReady) { LaunchLinks.AddRange(links); return; }
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        Activate();
+        RevealWindow();
         if (links.Length > 0 && paletteOpen) PostChrome(new { type = "settings.close" });
         foreach (var link in links) _ = CreateTabAsync(link, "user", true, profile: userProfile);
     }

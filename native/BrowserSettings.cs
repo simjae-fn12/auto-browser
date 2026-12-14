@@ -207,21 +207,14 @@ public sealed partial class BrowserForm
     // A tray balloon shows as a Windows notification; clicking it brings Oinzi back on that conversation.
     private void ShowNotification(string title, string text, Conversation? chat = null)
     {
-        if (notifyIcon == null)
-        {
-            notifyIcon = new NotifyIcon { Icon = Icon, Text = "Oinzi", Visible = true };
-            notifyIcon.BalloonTipClicked += (_, _) => RevealConversation(notifiedChat);
-            notifyIcon.Click += (_, _) => RevealConversation(null);
-            FormClosed += (_, _) => notifyIcon.Dispose();
-        }
+        EnsureTrayIcon();
         notifiedChat = chat;
-        notifyIcon.ShowBalloonTip(8000, title, string.IsNullOrWhiteSpace(text) ? " " : Clip(text, 120), ToolTipIcon.None);
+        notifyIcon!.ShowBalloonTip(8000, title, string.IsNullOrWhiteSpace(text) ? " " : Clip(text, 120), ToolTipIcon.None);
     }
 
     private void RevealConversation(Conversation? chat)
     {
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        Activate();
+        RevealWindow();
         if (chat == null || !conversations.Contains(chat)) return;
         if (currentConversations.GetValueOrDefault(chat.Engine) != chat) SelectConversation(chat.Engine, chat.Id);
         PostChrome(new { type = "assist.show", engine = chat.Engine });

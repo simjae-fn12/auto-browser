@@ -119,7 +119,7 @@ public sealed partial class BrowserForm : Form
             RefreshAddress();
         };
         KeyDown += OnShortcut;
-        Shown += async (_, _) => await InitializeAsync();
+        Shown += async (_, _) => { revealed = true; if (notifyIcon != null) notifyIcon.Text = "Oinzi"; await StartInitializeAsync(); };
         // Coming back from Windows Settings after choosing the default browser.
         Activated += (_, _) => { if (chromeReady && paletteOpen) PostSetupState(); };
         FormClosing += (_, e) =>
